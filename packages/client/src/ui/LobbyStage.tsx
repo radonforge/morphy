@@ -1,5 +1,5 @@
 import { type AvatarId, MAP_CATALOG, type MapId } from "@morphy/shared";
-import { Billboard, Html, Sky, Stars, Text, useAnimations } from "@react-three/drei";
+import { Billboard, Html, Sky, Stars, Text, useAnimations, useGLTF } from "@react-three/drei";
 import { Canvas, createPortal, useFrame, useThree } from "@react-three/fiber";
 import {
   lazy,
@@ -52,9 +52,14 @@ import {
   type WorldsMotion,
 } from "./worldSlices";
 
-const StagePost = lazy(() =>
-  import("./StagePost").then((module) => ({ default: module.StagePost })),
-);
+/*
+ * Asked for with this module rather than as each is first rendered: React only reaches the later
+ * set pieces once the first have suspended, and no world shows before all of this has arrived.
+ */
+const stagePost = import("./StagePost");
+for (const { url } of Object.values(LOBBY_DIORAMAS).flat()) useGLTF.preload(url);
+
+const StagePost = lazy(() => stagePost.then((module) => ({ default: module.StagePost })));
 
 const avatarModel = (id: AvatarId): string => `/models/pets/animal-${id}.glb`;
 
