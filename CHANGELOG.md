@@ -4,6 +4,27 @@ Every Morphy release and what it changed for you, newest first.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-29
+
+A smoother game from the menu to the match: the menu moves at full speed, and
+matches start without freezing.
+
+### Changed
+
+- The menu moves at 60 frames a second while the camera follows your mouse, a
+  map opens or you change avatar.
+- A match shows its map once it is ready, instead of piece by piece.
+- Names over party members and fellow hunters show in any alphabet, emoji
+  included, and the game no longer downloads a font from another site to draw
+  them.
+
+### Fixed
+
+- Joining a match no longer freezes the game while the map loads.
+- A round that turns from day to night no longer freezes as its countdown
+  starts.
+- The menu's longest pause on a first visit in Firefox is shorter.
+
 ## [0.5.3] - 2026-12-29
 
 The menu opens without freezing, and there is far less to download before you
