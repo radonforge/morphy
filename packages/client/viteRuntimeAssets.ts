@@ -1,11 +1,15 @@
-import { readdir, readFile, rm, stat } from "node:fs/promises";
-import { posix, relative, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, posix, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Plugin, ResolvedConfig } from "vite";
 import { RUNTIME_MODEL_PATHS } from "./runtimeAssets";
 
 const GLB_MAGIC = 0x46546c67;
 const GLB_JSON_CHUNK = 0x4e4f534a;
 const ASSET_ORIGIN = "https://runtime-assets.invalid";
+const PUBLIC_DIR = fileURLToPath(new URL("./public", import.meta.url));
+const DIGEST_LENGTH = 10;
 
 async function filesBelow(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -78,21 +82,42 @@ export async function runtimePublicAssetPaths(publicDir: string): Promise<string
 }
 
 /**
+ * A short name for exactly these files with exactly this content, so it changes when any of them
+ * does. One name for the whole set, not one per file, because a GLB finds its kit's texture by a
+ * path relative to its own: the two have to move together.
+ */
+export async function assetsDigest(publicDir: string, assets: readonly string[]): Promise<string> {
+  const digest = createHash("sha256");
+  for (const asset of [...assets].sort()) {
+    const content = await readFile(resolve(publicDir, publicRelative(asset)));
+    digest.update(`${asset}\0${content.length}\0`).update(content);
+  }
+  return digest.digest("hex").slice(0, DIGEST_LENGTH);
+}
+
+/**
  * Vite normally copies the whole public model source pack. Validate the exact
  * runtime model manifest, then prune only non-manifest GLBs from the generated
  * `dist` directory; source/licence files remain untouched in `public`.
+ *
+ * What is left moves under `assets/<digest>/models`, and `__MORPHY_MODELS_ROOT__` tells the
+ * client so (`src/game/modelUrl.ts`): everything in `assets` is served as immutable, so a
+ * returning player asks for no model again until one changes.
  */
 export function runtimeAssetsPlugin(): Plugin {
   let config: ResolvedConfig;
   let runtimeAssets: string[] = [];
+  let modelsRoot = "";
   return {
     name: "morphy-runtime-assets",
     apply: "build",
+    async config() {
+      runtimeAssets = await runtimePublicAssetPaths(PUBLIC_DIR);
+      modelsRoot = `/assets/${await assetsDigest(PUBLIC_DIR, runtimeAssets)}`;
+      return { define: { __MORPHY_MODELS_ROOT__: JSON.stringify(modelsRoot) } };
+    },
     configResolved(resolved) {
       config = resolved;
-    },
-    async buildStart() {
-      runtimeAssets = await runtimePublicAssetPaths(config.publicDir);
     },
     async closeBundle() {
       const outDir = resolve(config.root, config.build.outDir);
@@ -102,6 +127,9 @@ export function runtimeAssetsPlugin(): Plugin {
         const modelPath = relative(outDir, path);
         if (!allowed.has(modelPath)) await rm(path);
       }
+      const servedDir = resolve(outDir, publicRelative(`${modelsRoot}/models`));
+      await mkdir(dirname(servedDir), { recursive: true });
+      await rename(modelDir, servedDir);
       // Finder metadata and unreferenced source-size logos are not production assets.
       await Promise.all([
         rm(resolve(outDir, ".DS_Store"), { force: true }),

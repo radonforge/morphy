@@ -1,6 +1,7 @@
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { applyModelGlow } from "./modelGlow";
+import { modelUrl } from "./modelUrl";
 
 interface TextureReference {
   textures?: number;
@@ -88,9 +89,14 @@ function shareKitTextures(model: LoadedModel): void {
  * whether or not the render commits, and it has to land before the first frame
  * uploads the model's textures, which an effect would run too late for.
  */
-export function useSharedGLTF(url: string): ReturnType<typeof useGLTF<string>> {
-  const model = useGLTF(url);
+export function useSharedGLTF(path: string): ReturnType<typeof useGLTF<string>> {
+  const model = useGLTF(modelUrl(path));
   shareKitTextures(model);
-  applyModelGlow(model.scene, url);
+  applyModelGlow(model.scene, path);
   return model;
+}
+
+/** Starts loading a model {@link useSharedGLTF} will ask for later. */
+export function preloadModel(path: string): void {
+  useGLTF.preload(modelUrl(path));
 }

@@ -1,5 +1,5 @@
 import { type AvatarId, MAP_CATALOG, type MapId } from "@morphy/shared";
-import { Billboard, Html, Sky, Stars, Text, useAnimations, useGLTF } from "@react-three/drei";
+import { Billboard, Html, Sky, Stars, Text, useAnimations } from "@react-three/drei";
 import { Canvas, createPortal, useFrame, useThree } from "@react-three/fiber";
 import {
   lazy,
@@ -24,7 +24,7 @@ import {
   StreetLamps,
 } from "../game/StreetLamps";
 import { compileDraws, programsReady } from "../game/shaderWarmup";
-import { useSharedGLTF } from "../game/sharedTextures";
+import { preloadModel, useSharedGLTF } from "../game/sharedTextures";
 import { type ThemePreset, themeFor } from "../game/themes";
 import { MAP_THEME_BASE, MORPH_COLOR } from "../theme";
 import { avatarNeighbors } from "./carousel";
@@ -57,7 +57,7 @@ import {
  * set pieces once the first have suspended, and no world shows before all of this has arrived.
  */
 const stagePost = import("./StagePost");
-for (const { url } of Object.values(LOBBY_DIORAMAS).flat()) useGLTF.preload(url);
+for (const { url } of Object.values(LOBBY_DIORAMAS).flat()) preloadModel(url);
 
 const StagePost = lazy(() => stagePost.then((module) => ({ default: module.StagePost })));
 
