@@ -267,6 +267,10 @@ client code, three.js or Colyseus.
   in Node, so the client bundle does not change; `tests/site-pages.test.mjs` covers it from
   `tests/fixtures/site/`.
 
+- `game/Nameplate.tsx`: the names over party members and fellow hunters, drawn by the browser onto a
+  sprite in the system font. Do not swap it for drei's `Text`: without a bundled font it fetches one
+  from a public CDN, which the privacy notice does not name, and it adds 40 KB to the menu. The dev-only editor still uses it.
+
 ### Two facts that span files
 
 **Authority split.** The server is authoritative for the things that matter competitively: phase/timers, roles, HP, alive/dead, and **hit resolution**. Movement is _not_ fully authoritative: the client computes its own position and collision and sends `position + rotation` ~20 Hz; the server only **clamps to map bounds**. Wall/furniture collision exists **only client-side** (`movement.ts`, driven from `Scene.tsx`). This is an intentional LAN-pragmatic tradeoff, not a bug.

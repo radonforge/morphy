@@ -24,7 +24,7 @@ import {
   WEAPONS,
   type WeaponId,
 } from "@morphy/shared";
-import { Billboard, Sky, Stars, Text } from "@react-three/drei";
+import { Sky, Stars } from "@react-three/drei";
 import { useThree } from "@react-three/fiber";
 import { memo, type ReactElement, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
@@ -68,6 +68,7 @@ import {
   supportHeightAt,
   updateDecoyGhosts,
 } from "./movement";
+import { Nameplate } from "./Nameplate";
 import { lockPointer } from "./pointerLock";
 import { FIELD_OF_VIEW_DEFAULT, fieldOfView, lookSensitivity } from "./prefs";
 import {
@@ -154,9 +155,6 @@ const WEAPON_SCALE = 0.32;
 const WEAPON_OFFSET: [number, number, number] = [0.2, -0.22, -0.6];
 const NAMEPLATE_GAP = 0.45;
 const NAMEPLATE_FONT_SIZE = 0.34;
-const NAMEPLATE_COLOR = "#eef4ff";
-const NAMEPLATE_OUTLINE_COLOR = "#11161f";
-const NAMEPLATE_OUTLINE_WIDTH = 0.03;
 const NAMEPLATE_MIN_DISTANCE = 4;
 
 const CAMERA_TARGET_Y = 1.2;
@@ -2506,23 +2504,6 @@ function ReplayActor({
   return <AnimalAvatar id={avatar} role={look.hunter ? "hunter" : "prop"} />;
 }
 
-function AllyNameplate({ name, y }: { name: string; y: number }) {
-  return (
-    <Billboard position={[0, y, 0]}>
-      <Text
-        fontSize={NAMEPLATE_FONT_SIZE}
-        color={NAMEPLATE_COLOR}
-        outlineWidth={NAMEPLATE_OUTLINE_WIDTH}
-        outlineColor={NAMEPLATE_OUTLINE_COLOR}
-        anchorX="center"
-        anchorY="middle"
-      >
-        {name}
-      </Text>
-    </Billboard>
-  );
-}
-
 interface RemotePlayerProps {
   view: RemotePlayerView | undefined;
   catalog: Catalog;
@@ -2625,7 +2606,7 @@ function RemotePlayer({
       <PlayerModel role={role} propType={propType} avatar={avatar} catalog={catalog} />
       {showName ? (
         <group ref={nameplateRef}>
-          <AllyNameplate name={view.name} y={nameplateY} />
+          <Nameplate text={view.name} size={NAMEPLATE_FONT_SIZE} position={[0, nameplateY, 0]} />
         </group>
       ) : null}
     </group>
