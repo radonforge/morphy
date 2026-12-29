@@ -1,5 +1,5 @@
 import { type AvatarId, MAP_CATALOG, type MapId } from "@morphy/shared";
-import { Billboard, Html, Sky, Stars, Text, useAnimations } from "@react-three/drei";
+import { Billboard, Html, Sky, Stars, Text, useAnimations, useGLTF } from "@react-three/drei";
 import { Canvas, createPortal, useFrame, useThree } from "@react-three/fiber";
 import {
   lazy,
@@ -23,6 +23,7 @@ import {
   type StreetLampPreset,
   StreetLamps,
 } from "../game/StreetLamps";
+import { compileDraws, programsReady } from "../game/shaderWarmup";
 import { useSharedGLTF } from "../game/sharedTextures";
 import { type ThemePreset, themeFor } from "../game/themes";
 import { MAP_THEME_BASE, MORPH_COLOR } from "../theme";
@@ -51,9 +52,14 @@ import {
   type WorldsMotion,
 } from "./worldSlices";
 
-const StagePost = lazy(() =>
-  import("./StagePost").then((module) => ({ default: module.StagePost })),
-);
+/*
+ * Asked for with this module rather than as each is first rendered: React only reaches the later
+ * set pieces once the first have suspended, and no world shows before all of this has arrived.
+ */
+const stagePost = import("./StagePost");
+for (const { url } of Object.values(LOBBY_DIORAMAS).flat()) useGLTF.preload(url);
+
+const StagePost = lazy(() => stagePost.then((module) => ({ default: module.StagePost })));
 
 const avatarModel = (id: AvatarId): string => `/models/pets/animal-${id}.glb`;
 
@@ -345,7 +351,8 @@ function stageTheme(map: MapId, night: boolean): StageTheme {
 /**
  * One map's world: its own scene, drawn through its own camera into its slice. The camera is
  * the stage's to frame, never the renderer's to resize, hence `manual`. `age` is how long ago
- * the world's models finished loading, null until they have, and is what the set pieces form by.
+ * the world was ready to draw (see {@link WorldGate}), null until it is, and is what the set
+ * pieces form by.
  */
 interface WorldView {
   map: MapId;
@@ -712,14 +719,14 @@ function SetPieceModel({
 }
 
 /**
- * A world's own report that it is loaded. A Suspense boundary commits all of its children at
- * once, so an effect on a sibling of the set pieces fires exactly when the last of their models
- * has resolved: no polling, no second loader, nothing added to the `useGLTF` cache.
+ * A Suspense boundary's own report that it is loaded. It commits all of its children at once, so
+ * an effect on a sibling of the models fires exactly when the last of them has resolved: no
+ * polling, no second loader, nothing added to the `useGLTF` cache.
  */
-function DioramaReady({ onReady }: { onReady: () => void }) {
+function LoadedSignal({ onLoaded }: { onLoaded: () => void }) {
   useEffect(() => {
-    onReady();
-  }, [onReady]);
+    onLoaded();
+  }, [onLoaded]);
   return null;
 }
 
@@ -727,11 +734,11 @@ function DioramaReady({ onReady }: { onReady: () => void }) {
 function Diorama({
   map,
   age,
-  onReady,
+  onLoaded,
 }: {
   map: MapId;
   age: WorldView["age"];
-  onReady: () => void;
+  onLoaded: () => void;
 }) {
   const pieces = LOBBY_DIORAMAS[map];
   return (
@@ -745,9 +752,66 @@ function Diorama({
           age={age}
         />
       ))}
-      <DioramaReady onReady={onReady} />
+      <LoadedSignal onLoaded={onLoaded} />
     </Suspense>
   );
+}
+
+/** The open world's post chain, null when it draws without one and undefined until that is known. */
+type PostRef = RefObject<PostComposer | null | undefined>;
+
+/**
+ * Holds a loaded world back until the shaders of its first frame are compiled, all at once and
+ * off the page's thread, then reports it ready. Until then the menu stands on its own backdrop
+ * and answers at once, where drawing straight away froze it shader by shader.
+ */
+function WorldGate({
+  view,
+  open,
+  post,
+  onReady,
+}: {
+  view: WorldView;
+  open: boolean;
+  post: PostRef;
+  onReady: () => void;
+}) {
+  const gl = useThree((state) => state.gl);
+  const compiling = useRef(false);
+  useFrame(() => {
+    if (compiling.current) {
+      if (programsReady(gl)) onReady();
+      return;
+    }
+    const composer = open ? post.current : null;
+    if (composer === undefined) return;
+    compileDraws(gl, () => {
+      if (composer) composer.render();
+      else gl.render(view.scene, view.camera);
+    });
+    compiling.current = true;
+  });
+  return null;
+}
+
+/**
+ * Compiles, once a world has formed, the shaders it will need when a slice opens or closes it: a
+ * closed world is drawn straight to the canvas and the open one through the post chain, and each
+ * material has a program of its own for either. Left to the first frame after the click, they
+ * froze the menu as it opened. On Low both ways are the same one and there is nothing to add.
+ */
+function SwitchWarmup({ view, open, post }: { view: WorldView; open: boolean; post: PostRef }) {
+  const gl = useThree((state) => state.gl);
+  const done = useRef(false);
+  useFrame(() => {
+    const age = view.age.current;
+    const composer = post.current;
+    if (done.current || !composer || age === null || age < DIORAMA_FORM_S) return;
+    if (open) gl.compile(view.scene, view.camera);
+    else composer.compile(view.scene, view.camera);
+    done.current = true;
+  });
+  return null;
 }
 
 /** Advances a world's formation clock until it has formed, then leaves it alone. */
@@ -964,10 +1028,20 @@ interface CastProps {
   reduced: boolean;
   chipPortal: RefObject<HTMLElement> | null;
   onCustomize: () => void;
+  onLoaded: () => void;
 }
 
 /** Who stands in the open world: the player and their party, and the picker's ghosts. */
-function Cast({ actors, slots, picking, entering, reduced, chipPortal, onCustomize }: CastProps) {
+function Cast({
+  actors,
+  slots,
+  picking,
+  entering,
+  reduced,
+  chipPortal,
+  onCustomize,
+  onLoaded,
+}: CastProps) {
   const selfSlot = slots[0] ?? SOLO_SLOT;
   const self = actors[0];
   const neighbors = self ? avatarNeighbors(self.avatar) : null;
@@ -984,6 +1058,7 @@ function Cast({ actors, slots, picking, entering, reduced, chipPortal, onCustomi
             materialize={index === 0 && morphs}
           />
         ))}
+        <LoadedSignal onLoaded={onLoaded} />
       </Suspense>
       {picking && neighbors !== null && (
         <>
@@ -1049,14 +1124,14 @@ function Cast({ actors, slots, picking, entering, reduced, chipPortal, onCustomi
   );
 }
 
-interface WorldProps extends Omit<CastProps, "reduced"> {
+interface WorldProps extends Omit<CastProps, "onLoaded"> {
   view: WorldView;
   open: boolean;
   night: boolean;
-  reduced: boolean;
   pointer: THREE.Vector2;
-  post: RefObject<PostComposer | null>;
+  post: PostRef;
   signature: string;
+  onReady: () => void;
 }
 
 /**
@@ -1064,16 +1139,30 @@ interface WorldProps extends Omit<CastProps, "reduced"> {
  * be drawn whenever its framing changes; only the open one holds the cast, the camera rig and
  * the post chain.
  */
-function World({ view, open, night, reduced, pointer, post, signature, ...cast }: WorldProps) {
+function World({
+  view,
+  open,
+  night,
+  reduced,
+  pointer,
+  post,
+  signature,
+  chipPortal,
+  onReady,
+  ...cast
+}: WorldProps) {
   const theme = stageTheme(view.map, night);
   const street = LOBBY_DRESSING[view.map].street;
-  const [loaded, setLoaded] = useState(false);
-  const reducedRef = useRef(reduced);
-  reducedRef.current = reduced;
-  const handleReady = useCallback(() => {
-    view.age.current = reducedRef.current ? DIORAMA_FORM_S : 0;
-    setLoaded(true);
-  }, [view]);
+  const [dioramaLoaded, setDioramaLoaded] = useState(false);
+  const [castLoaded, setCastLoaded] = useState(false);
+  const [ready, setReady] = useState(false);
+  const handleDioramaLoaded = useCallback(() => setDioramaLoaded(true), []);
+  const handleCastLoaded = useCallback(() => setCastLoaded(true), []);
+  const handleReady = () => {
+    view.age.current = reduced ? DIORAMA_FORM_S : 0;
+    setReady(true);
+    onReady();
+  };
 
   return createPortal(
     <>
@@ -1112,7 +1201,7 @@ function World({ view, open, night, reduced, pointer, post, signature, ...cast }
         shadow-radius={theme.shadowRadius}
       />
       <Ground color={theme.ground} />
-      <Diorama map={view.map} age={view.age} onReady={handleReady} />
+      <Diorama map={view.map} age={view.age} onLoaded={handleDioramaLoaded} />
       <Dressing map={view.map} night={night} age={view.age} live={open} />
       {open && (
         <>
@@ -1121,12 +1210,27 @@ function World({ view, open, night, reduced, pointer, post, signature, ...cast }
             focus={cast.slots[0] ?? SOLO_SLOT}
             pointer={pointer}
           />
-          <ShadowStage signal={`${loaded}:${signature}`} settleMs={DIORAMA_SETTLE_MS} />
+          <ShadowStage signal={`${ready}:${signature}`} settleMs={DIORAMA_SETTLE_MS} />
           <Suspense fallback={null}>
             <StagePost look={theme.post} target={post} />
           </Suspense>
-          <Cast {...cast} reduced={reduced} />
+          <Cast
+            {...cast}
+            reduced={reduced}
+            chipPortal={ready ? chipPortal : null}
+            onLoaded={handleCastLoaded}
+          />
         </>
+      )}
+      {ready && <SwitchWarmup view={view} open={open} post={post} />}
+      {!ready && dioramaLoaded && (castLoaded || !open) && (
+        <WorldGate
+          key={open ? "open" : "closed"}
+          view={view}
+          open={open}
+          post={post}
+          onReady={handleReady}
+        />
       )}
     </>,
     view.scene,
@@ -1220,7 +1324,8 @@ function focusOf(slots: readonly StageSlot[], aspect: number, camera: THREE.Pers
  * is one. A closed world is drawn only when its framing or its formation changes, and copied to
  * a texture there; every frame then lays each closed slice back down from its copy as its
  * slanted shape, which also restores the corners the open world's box drew over. So a still
- * menu costs one live world and a few quads, however many maps it shows.
+ * menu costs one live world and a few quads, however many maps it shows. A world that is not
+ * ready is left out: its slice stays clear and shows the menu's backdrop.
  */
 function Compositor({
   views,
@@ -1235,7 +1340,7 @@ function Compositor({
   night: boolean;
   motion: RefObject<WorldsMotion>;
   slots: readonly StageSlot[];
-  post: RefObject<PostComposer | null>;
+  post: PostRef;
 }) {
   const gl = useThree((state) => state.gl);
   const overlay = useMemo(() => {
@@ -1343,7 +1448,7 @@ function Compositor({
       scissorTo(gl, slice.box, buffer.y);
       gl.shadowMap.needsUpdate = form !== blit.baked;
       gl.clear();
-      gl.render(view.scene, view.camera);
+      if (view.age.current !== null) gl.render(view.scene, view.camera);
       gl.copyFramebufferToTexture(blit.texture);
       blit.key = slice.key;
       blit.baked = form;
@@ -1351,7 +1456,7 @@ function Compositor({
     gl.shadowMap.needsUpdate = pendingBake;
 
     const live = views[open];
-    if (live !== undefined) {
+    if (live !== undefined && live.age.current !== null) {
       scissorTo(
         gl,
         deviceBox(sliceShape(layout, open, width, height), viewport.pixelRatio),
@@ -1443,11 +1548,13 @@ export function LobbyStage({
    */
   const chipPortal = useMemo(() => (chipHost === null ? null : { current: chipHost }), [chipHost]);
   const views = useMemo(() => WORLD_IDS.map(createWorldView), []);
-  const post = useRef<PostComposer | null>(null);
+  const post = useRef<PostComposer | null | undefined>(undefined);
   const openIndex = Math.max(0, WORLD_IDS.indexOf(open));
   const slots = useMemo(() => computeStageSlots(actors.length, inParty), [actors.length, inParty]);
   const signature = `${inParty}:${actors.map((a) => `${a.id}:${a.avatar}`).join("|")}`;
-  const boosted = useMotionBoost(`${picking}:${open}:${signature}`);
+  const [readyWorlds, setReadyWorlds] = useState(0);
+  const handleWorldReady = useCallback(() => setReadyWorlds((count) => count + 1), []);
+  const boosted = useMotionBoost(`${picking}:${open}:${signature}:${readyWorlds}`);
   /**
    * Whether the avatar has walked into the open world from another, rather than stood in it since
    * the menu loaded. Set in the render that changes `open`, so the cast mounting in the new world
@@ -1475,6 +1582,7 @@ export function LobbyStage({
           entering={entering}
           chipPortal={chipPortal}
           onCustomize={onCustomize}
+          onReady={handleWorldReady}
         />
       </Canvas>
     </div>

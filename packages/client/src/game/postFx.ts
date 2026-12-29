@@ -35,9 +35,11 @@ const VIGNETTE_DARKNESS = 0.3;
  */
 const TONE_MAPPING = ToneMappingMode.ACES_FILMIC;
 
-/** Draws one frame of the scene through the post chain. */
 export interface PostComposer {
+  /** Draws one frame of the scene through the post chain. */
   render(): void;
+  /** Starts compiling the shaders another scene needs to be drawn through a chain like this. */
+  compile(scene: THREE.Scene, camera: THREE.Camera): void;
 }
 
 /**
@@ -92,8 +94,16 @@ export function usePostFx(post: PostSettings | null, antialias: boolean): PostCo
 
   return useMemo(() => {
     if (!chain) return null;
-    return { render: () => chain.composer.render() };
-  }, [chain]);
+    const { composer } = chain;
+    return {
+      render: () => composer.render(),
+      compile: (other, view) => {
+        gl.setRenderTarget(composer.inputBuffer);
+        gl.compile(other, view);
+        gl.setRenderTarget(null);
+      },
+    };
+  }, [chain, gl]);
 }
 
 /**
