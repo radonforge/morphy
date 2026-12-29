@@ -38,6 +38,7 @@ import {
   type StageLight,
 } from "./lobbyDioramas";
 import { STAGE_MAX_ACTORS, type StageActor } from "./stageActors";
+import { frameDue } from "./stagePace";
 import { useReducedMotion } from "./useReducedMotion";
 import {
   closedSlice,
@@ -124,7 +125,7 @@ const LAMP_PANEL_SIZE: [number, number, number] = [1.1, 0.1, 0.45];
 
 /**
  * True for `STAGE_BOOST_MS` after every change of `beat`. The stage idles at 30 fps, which is
- * plenty for a parallax drift but coarse for the morph dolly, a slice opening and the pop that
+ * plenty for a still camera but coarse for the morph dolly, a slice opening and the pop that
  * follows a step, so those get `STAGE_BOOST_FPS` for as long as they are actually running.
  */
 function useMotionBoost(beat: string): boolean {
@@ -190,6 +191,8 @@ const CAMERA_LOOK_AT = new THREE.Vector3(0, 1.05, 0);
 const PARALLAX_X = 0.55;
 const PARALLAX_Y = 0.25;
 const PARALLAX_DAMP = 3.2;
+/** How long the camera takes to come to rest once the pointer does: under 1% of the way is left. */
+const PARALLAX_SETTLE_MS = (5 / PARALLAX_DAMP) * 1000;
 
 const GROUND_RADIUS = 70;
 const SUN_POSITION: [number, number, number] = [14, 26, 10];
@@ -897,22 +900,40 @@ function Dressing({
   );
 }
 
-function FrameLimiter({ fps }: { fps: number }) {
-  const invalidate = useThree((state) => state.invalidate);
+/**
+ * Draws the stage's frames: `STAGE_BOOST_FPS` while something moves, which is `boosted` or the
+ * camera still following the pointer, and `STAGE_MAX_FPS` at rest. The pointer is read as each
+ * frame is paced, so following it renders nothing in React.
+ *
+ * It advances the stage itself, on a canvas whose own loop never runs, rather than invalidating an
+ * on-demand one: that loop stops after each frame and starts again a refresh later, so it draws
+ * every other refresh at best, and the boost only ever reached 30 fps on a 60 Hz display.
+ */
+function FrameLimiter({ boosted }: { boosted: boolean }) {
+  const advance = useThree((state) => state.advance);
+  const pointer = useThree((state) => state.pointer);
+  const startedAt = useRef<number | null>(null);
 
   useEffect(() => {
-    const intervalMs = 1000 / fps;
+    const seen = pointer.clone();
+    let restAt = 0;
     let handle = 0;
     let last = 0;
     const tick = (now: number) => {
       handle = requestAnimationFrame(tick);
-      if (now - last < intervalMs) return;
-      last = now - ((now - last) % intervalMs);
-      invalidate();
+      if (!pointer.equals(seen)) {
+        seen.copy(pointer);
+        restAt = now + PARALLAX_SETTLE_MS;
+      }
+      const mark = frameDue(now, last, boosted || now < restAt ? STAGE_BOOST_FPS : STAGE_MAX_FPS);
+      if (mark === null) return;
+      last = mark;
+      startedAt.current ??= now;
+      advance((now - startedAt.current) / 1000);
     };
     handle = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(handle);
-  }, [fps, invalidate]);
+  }, [boosted, pointer, advance]);
 
   return null;
 }
@@ -1566,8 +1587,8 @@ export function LobbyStage({
 
   return (
     <div className="menu-canvas" aria-hidden="true">
-      <Canvas shadows={SHADOW_TYPE} frameloop="demand" dpr={STAGE_DPR}>
-        <FrameLimiter fps={boosted ? STAGE_BOOST_FPS : STAGE_MAX_FPS} />
+      <Canvas shadows={SHADOW_TYPE} frameloop="never" dpr={STAGE_DPR}>
+        <FrameLimiter boosted={boosted} />
         <Worlds
           views={views}
           openIndex={openIndex}
