@@ -354,6 +354,7 @@ The site pages depend on it: the `location ~ ^/[a-z0-9-]+$` block serves `/<slug
 `<slug>.html` with `Cache-Control: no-cache` like `index.html`; without it `/changelog` and the
 other pages fall through to the game in production. Apply that block on the host by hand before
 the first release that ships them.
+The `.glb` block compresses the models (12.9 MB to 2.1 MB); without it they still load, just whole.
 
 ## Conventions
 
