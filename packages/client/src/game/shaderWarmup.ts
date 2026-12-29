@@ -1,9 +1,11 @@
 import type { WebGLProgram, WebGLRenderer } from "three";
 
 /** What this module drives of a renderer: `WebGLRenderer` satisfies it structurally. */
-type Renderer = Pick<WebGLRenderer, "render" | "compile"> & {
+type Renderer = Pick<WebGLRenderer, "render" | "compile" | "getContext"> & {
   info: { programs: WebGLProgram[] | null };
 };
+
+const PARALLEL_COMPILE = "KHR_parallel_shader_compile";
 
 /** `isReady` is on every program three links, but missing from its types. */
 type LinkingProgram = WebGLProgram & { isReady(): boolean };
@@ -19,8 +21,10 @@ type LinkingProgram = WebGLProgram & { isReady(): boolean };
  * Going through the real `draw` rather than a list of materials is what keeps this complete: a
  * post chain's own passes compile too, each for the render target it draws to, and the target is
  * part of a program's identity. Shadow depth shaders are the one thing it leaves out.
+ *
+ * Returns a check for the frames that follow: whether they can all be drawn with at no wait.
  */
-export function compileDraws(gl: Renderer, draw: () => void): void {
+export function compileDraws(gl: Renderer, draw: () => void): () => boolean {
   const render = gl.render;
   gl.render = (scene, camera) => {
     gl.compile(scene, camera);
@@ -30,15 +34,30 @@ export function compileDraws(gl: Renderer, draw: () => void): void {
   } finally {
     gl.render = render;
   }
+  const context = gl.getContext() as WebGL2RenderingContext;
+  return context.getExtension(PARALLEL_COMPILE)
+    ? () => (gl.info.programs ?? []).every((program) => (program as LinkingProgram).isReady())
+    : fencePassed(context);
 }
 
 /**
- * Whether every program started so far can be drawn with at no wait. Always true where the browser
- * cannot say (no `KHR_parallel_shader_compile`): the first draw then waits, as it always did, but
- * for programs that have all been compiling since {@link compileDraws}.
+ * Whether the driver has got past everything asked of it so far, for a browser that cannot tell
+ * when a program is linked (Firefox): it works through its commands in order, so a fence set
+ * behind the compiles is reached once they are done, and asking after it waits for nothing. A
+ * lost context has no answer to give, and counts as past it.
  */
-export function programsReady(gl: Renderer): boolean {
-  return (gl.info.programs ?? []).every((program) => (program as LinkingProgram).isReady());
+function fencePassed(context: WebGL2RenderingContext): () => boolean {
+  const fence = context.fenceSync(context.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return () => true;
+  context.flush();
+  let passed = false;
+  return () => {
+    if (passed) return true;
+    if (context.getSyncParameter(fence, context.SYNC_STATUS) === context.UNSIGNALED) return false;
+    context.deleteSync(fence);
+    passed = true;
+    return true;
+  };
 }
 
 /** The longest a new look keeps the last picture up: past it, a slow network or driver shows. */
@@ -70,6 +89,7 @@ export function createHold(): (frame: HeldFrame) => boolean {
   let since = 0;
   let settled = 0;
   let stage: "loading" | "compiling" | "open" = "open";
+  let ready = () => true;
   return ({ gl, look, loading, now, draw }) => {
     if (look !== current) {
       current = look;
@@ -85,11 +105,11 @@ export function createHold(): (frame: HeldFrame) => boolean {
     if (stage === "loading") {
       settled = loading ? 0 : settled + 1;
       if (settled < SETTLED_FRAMES) return true;
-      compileDraws(gl, draw);
+      ready = compileDraws(gl, draw);
       stage = "compiling";
       return true;
     }
-    if (!programsReady(gl)) return true;
+    if (!ready()) return true;
     stage = "open";
     return false;
   };

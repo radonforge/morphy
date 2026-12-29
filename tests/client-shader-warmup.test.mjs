@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  compileDraws,
-  createHold,
-  programsReady,
-} from "../packages/client/src/game/shaderWarmup.ts";
+import { compileDraws, createHold } from "../packages/client/src/game/shaderWarmup.ts";
 
-function fakeRenderer(programs = []) {
+const UNSIGNALED = 0x9118;
+const SIGNALED = 0x9119;
+
+/** A browser that can tell when a program is linked, as Chrome and Safari can. */
+const tellsPrograms = { getExtension: () => ({}) };
+
+function fakeRenderer(programs = [], context = tellsPrograms) {
   const calls = [];
   const gl = {
     calls,
@@ -14,6 +16,7 @@ function fakeRenderer(programs = []) {
     info: { programs },
     render: (scene) => calls.push(["render", scene, gl.target]),
     compile: (scene) => calls.push(["compile", scene, gl.target]),
+    getContext: () => context,
   };
   return gl;
 }
@@ -45,12 +48,47 @@ test("the renderer draws again afterwards, even when the frame throws", () => {
   assert.equal(gl.render, render);
 });
 
-test("the programs are ready only once the last of them is", () => {
-  const linking = { isReady: () => false };
-  const linked = { isReady: () => true };
-  assert.equal(programsReady(fakeRenderer([linked, linking])), false);
-  assert.equal(programsReady(fakeRenderer([linked, linked])), true);
-  assert.equal(programsReady(fakeRenderer(null)), true);
+test("a compiled frame is ready only once the last of its programs is", () => {
+  const linking = { linked: false, isReady: () => linking.linked };
+  const ready = compileDraws(fakeRenderer([{ isReady: () => true }, linking]), () => {});
+  assert.equal(ready(), false);
+  linking.linked = true;
+  assert.equal(ready(), true);
+  assert.equal(compileDraws(fakeRenderer(null), () => {})(), true);
+});
+
+test("a browser that cannot tell of a program is asked for a fence behind the compiles", () => {
+  const order = [];
+  let status = UNSIGNALED;
+  const context = {
+    UNSIGNALED,
+    getExtension: () => null,
+    fenceSync: () => order.push("fence") && {},
+    flush: () => order.push("flush"),
+    getSyncParameter: () => status,
+    deleteSync: () => order.push("delete"),
+  };
+  const gl = fakeRenderer([{ isReady: () => true }], context);
+  gl.compile = () => order.push("compile");
+  const ready = compileDraws(gl, () => gl.render("world"));
+  assert.deepEqual(order, ["compile", "fence", "flush"]);
+  assert.equal(ready(), false);
+  status = SIGNALED;
+  assert.equal(ready(), true);
+  assert.equal(ready(), true);
+  assert.deepEqual(order, ["compile", "fence", "flush", "delete"]);
+});
+
+test("a context lost behind its fence does not keep the frame waiting", () => {
+  const context = {
+    UNSIGNALED,
+    getExtension: () => null,
+    fenceSync: () => ({}),
+    flush: () => {},
+    getSyncParameter: () => null,
+    deleteSync: () => {},
+  };
+  assert.equal(compileDraws(fakeRenderer([], context), () => {})(), true);
 });
 
 const SETTLED_FRAMES = 3;

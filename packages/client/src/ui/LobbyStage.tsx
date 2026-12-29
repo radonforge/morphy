@@ -24,7 +24,7 @@ import {
   type StreetLampPreset,
   StreetLamps,
 } from "../game/StreetLamps";
-import { compileDraws, programsReady } from "../game/shaderWarmup";
+import { compileDraws } from "../game/shaderWarmup";
 import { preloadModel, useSharedGLTF } from "../game/sharedTextures";
 import { type ThemePreset, themeFor } from "../game/themes";
 import { MAP_THEME_BASE, MORPH_COLOR } from "../theme";
@@ -761,19 +761,18 @@ function WorldGate({
   onReady: () => void;
 }) {
   const gl = useThree((state) => state.gl);
-  const compiling = useRef(false);
+  const compiled = useRef<(() => boolean) | null>(null);
   useFrame(() => {
-    if (compiling.current) {
-      if (programsReady(gl)) onReady();
+    if (compiled.current) {
+      if (compiled.current()) onReady();
       return;
     }
     const composer = open ? post.current : null;
     if (composer === undefined) return;
-    compileDraws(gl, () => {
+    compiled.current = compileDraws(gl, () => {
       if (composer) composer.render();
       else gl.render(view.scene, view.camera);
     });
-    compiling.current = true;
   });
   return null;
 }
