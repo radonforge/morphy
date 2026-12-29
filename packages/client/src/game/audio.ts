@@ -45,6 +45,15 @@ const MUSIC_DEFAULT_VOLUME = 0.4;
 const MUSIC_FADE_IN_S = 1.2;
 const MUSIC_FADE_OUT_S = 0.4;
 const MUSIC_STOP_DELAY_FACTOR = 4;
+const MS_PER_S = 1000;
+/** `play()` refusing for want of a gesture, or cut short by a `pause()`: neither is a fault. */
+const BENIGN_PLAY_ERRORS: readonly string[] = ["NotAllowedError", "AbortError"];
+
+/** The lobby theme, streamed by its element through a gain of its own into the master. */
+interface MusicPlayer {
+  element: HTMLAudioElement;
+  gain: GainNode;
+}
 
 interface ToneSpec {
   type: OscillatorType;
@@ -66,8 +75,8 @@ let noiseBuffer: AudioBuffer | null = null;
 let lastUiHoverAt = 0;
 let musicEnabled = readMusicEnabled();
 let musicVolume = readMusicVolume();
-let musicGain: GainNode | null = null;
-let musicSource: AudioBufferSourceNode | null = null;
+let music: MusicPlayer | null = null;
+let musicPause: ReturnType<typeof setTimeout> | undefined;
 let musicWanted = false;
 
 function readMuted(): boolean {
@@ -234,6 +243,7 @@ export function setMuted(value: boolean): void {
     masterGain.gain.cancelScheduledValues(now);
     masterGain.gain.setTargetAtTime(value ? 0 : volume, now, MUTE_FADE_S);
   }
+  if (!value) playMusic();
 }
 
 export function toggleMuted(): boolean {
@@ -266,10 +276,15 @@ export function setUiSoundsEnabled(value: boolean): void {
   storageSet(UI_SOUNDS_STORAGE_KEY, value ? "1" : "0");
 }
 
-/** Create/resume the context and warm the UI sample cache; call on the first user gesture. */
+/**
+ * Create/resume the context, warm the UI sample cache and start the lobby theme if it is waiting.
+ * Call on every user gesture: the browser does not count each one (Escape, say), and once all of
+ * it is done another call does nothing.
+ */
 export function unlockAudio(): void {
   const e = ensure();
   if (!e) return;
+  playMusic();
   const names = [UI_HOVER_SAMPLE, UI_CLICK_SAMPLE, UI_OPEN_SAMPLE, UI_CLOSE_SAMPLE];
   for (const name of names) void loadSample(e.ctx, name);
 }
@@ -336,63 +351,79 @@ export function getMusicVolume(): number {
 export function setMusicVolume(value: number): void {
   musicVolume = Math.min(1, Math.max(0, value));
   storageSet(MUSIC_VOLUME_STORAGE_KEY, String(musicVolume));
-  if (musicGain && audioContext && musicSource) {
-    const now = audioContext.currentTime;
-    musicGain.gain.cancelScheduledValues(now);
-    musicGain.gain.setTargetAtTime(musicVolume, now, MUTE_FADE_S);
-  }
+  if (music && musicWanted) fadeMusic(music, musicVolume, MUTE_FADE_S);
+}
+
+function fadeMusic({ gain }: MusicPlayer, level: number, seconds: number): void {
+  const now = gain.context.currentTime;
+  gain.gain.cancelScheduledValues(now);
+  gain.gain.setTargetAtTime(level, now, seconds);
+}
+
+function createMusicPlayer(ctx: AudioContext, master: GainNode): MusicPlayer {
+  const element = new Audio();
+  element.preload = "none";
+  element.loop = true;
+  element.src = `${SAMPLE_BASE}${MUSIC_SAMPLE}`;
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  ctx.createMediaElementSource(element).connect(gain).connect(master);
+  return { element, gain };
 }
 
 /**
- * Start the looped lobby theme with a fade-in; idempotent while playing or loading.
- * Each start gets its own gain node so a restart during a previous fade-out
- * crossfades cleanly instead of fighting over one shared gain curve.
+ * Plays the lobby theme if the lobby wants it and the player would hear it, fading in as it is
+ * first heard, or back up from a fade-out it interrupts. Does nothing while it already plays.
  */
-export function startLobbyMusic(): void {
-  if (!musicEnabled || musicWanted) return;
+function playMusic(): void {
+  if (!musicWanted || !musicEnabled || muted) return;
   const e = ensure();
   if (!e) return;
-  musicWanted = true;
-  void loadSample(e.ctx, MUSIC_SAMPLE).then((buffer) => {
-    if (!buffer) {
-      musicWanted = false;
-      return;
-    }
-    if (!musicWanted || musicSource) return;
-    try {
-      const gain = e.ctx.createGain();
-      gain.gain.value = 0;
-      gain.connect(e.master);
-      const src = e.ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      src.connect(gain);
-      src.onended = () => gain.disconnect();
-      const now = e.ctx.currentTime;
-      gain.gain.setTargetAtTime(musicVolume, now, MUSIC_FADE_IN_S);
-      src.start(now);
-      musicSource = src;
-      musicGain = gain;
-    } catch {
-      musicWanted = false;
-    }
+  music ??= createMusicPlayer(e.ctx, e.master);
+  const player = music;
+  const fadingOut = musicPause !== undefined;
+  clearTimeout(musicPause);
+  musicPause = undefined;
+  const fadeIn = () => {
+    if (musicWanted) fadeMusic(player, musicVolume, MUSIC_FADE_IN_S);
+  };
+  if (!player.element.paused) {
+    if (fadingOut) fadeIn();
+    return;
+  }
+  player.element.play().then(fadeIn, (error: unknown) => {
+    if (error instanceof DOMException && BENIGN_PLAY_ERRORS.includes(error.name)) return;
+    console.warn("[audio] lobby theme unavailable, will retry on the next gesture", error);
+    player.gain.disconnect();
+    if (music === player) music = null;
   });
 }
 
-/** Fade out and stop the lobby theme; call when leaving the menu. */
+/**
+ * Start the looped lobby theme with a fade-in, on the page's first gesture if there has been none:
+ * the browser would play nothing before it, so nothing is downloaded either. The theme streams
+ * rather than being decoded whole like the samples, which held 55 MB for its 142 s.
+ */
+export function startLobbyMusic(): void {
+  musicWanted = true;
+  if (navigator.userActivation?.hasBeenActive) playMusic();
+}
+
+/** Fade out and stop the lobby theme; call when leaving the menu. It starts over next time. */
 export function stopLobbyMusic(): void {
   musicWanted = false;
-  if (!musicSource || !musicGain || !audioContext) {
-    musicSource = null;
-    musicGain = null;
-    return;
-  }
-  const now = audioContext.currentTime;
-  musicGain.gain.cancelScheduledValues(now);
-  musicGain.gain.setTargetAtTime(0, now, MUSIC_FADE_OUT_S);
-  musicSource.stop(now + MUSIC_FADE_OUT_S * MUSIC_STOP_DELAY_FACTOR);
-  musicSource = null;
-  musicGain = null;
+  if (!music) return;
+  const { element } = music;
+  fadeMusic(music, 0, MUSIC_FADE_OUT_S);
+  clearTimeout(musicPause);
+  musicPause = setTimeout(
+    () => {
+      musicPause = undefined;
+      element.pause();
+      element.currentTime = 0;
+    },
+    MUSIC_FADE_OUT_S * MUSIC_STOP_DELAY_FACTOR * MS_PER_S,
+  );
 }
 
 /**

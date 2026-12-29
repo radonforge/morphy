@@ -87,6 +87,9 @@ interface NavItem {
 
 const COPY_FLASH_MS = 1600;
 
+/** The events that let the browser play sound, from a mouse or from the keyboard alone. */
+const UNLOCK_GESTURES = ["pointerdown", "keydown"] as const;
+
 const AVATAR_EMOJI: Record<AvatarId, string> = {
   fox: "🦊",
   cat: "🐱",
@@ -243,10 +246,10 @@ export function Lobby({ status, party, onConnect, onCreateParty, onJoinParty }: 
   }, [copied]);
 
   useEffect(() => {
-    window.addEventListener("pointerdown", unlockAudio, { once: true });
+    for (const gesture of UNLOCK_GESTURES) window.addEventListener(gesture, unlockAudio);
     startLobbyMusic();
     return () => {
-      window.removeEventListener("pointerdown", unlockAudio);
+      for (const gesture of UNLOCK_GESTURES) window.removeEventListener(gesture, unlockAudio);
       stopLobbyMusic();
     };
   }, []);
