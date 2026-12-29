@@ -4,6 +4,26 @@ Every Morphy release and what it changed for you, newest first.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-29
+
+The menu opens without freezing, and there is far less to download before you
+can play.
+
+### Changed
+
+- The game's models are smaller to download and stay in your browser, so coming
+  back loads none of them again until one changes.
+- The menu music starts with your first click or key press instead of
+  downloading as the page opens, and is not downloaded at all while the game is
+  muted or music is off.
+
+### Fixed
+
+- The first visit in a browser no longer freezes the menu for several seconds:
+  Play and the map names answer at once, and each world appears when it is
+  ready.
+- Opening the other map for the first time no longer stalls for a second.
+
 ## [0.5.2] - 2026-11-26
 
 Morphy is open source. The code is on GitHub under the MIT License, so you can
