@@ -40,3 +40,57 @@ export function compileDraws(gl: Renderer, draw: () => void): void {
 export function programsReady(gl: Renderer): boolean {
   return (gl.info.programs ?? []).every((program) => (program as LinkingProgram).isReady());
 }
+
+/** The longest a new look keeps the last picture up: past it, a slow network or driver shows. */
+const HOLD_MAX_MS = 4_000;
+/** Frames without a load in flight before the models count as in: React mounts them a beat later. */
+const SETTLED_FRAMES = 3;
+
+/** What {@link createHold}'s check reads of the frame it is asked about. */
+export interface HeldFrame {
+  gl: Renderer;
+  /** Names what the scene is drawn as; another name means other shaders. */
+  look: string;
+  /** Whether any model is still on its way. */
+  loading: boolean;
+  /** `performance.now()`. */
+  now: number;
+  /** Draws the frame, as the caller will once it is let through. */
+  draw: () => void;
+}
+
+/**
+ * A check for each frame of a scene that changes looks (a match loading, then turning to night):
+ * true while the frame should be left out, which keeps the last picture on the canvas. A new look
+ * waits for its models, then for its shaders through {@link compileDraws}, and never for longer
+ * than {@link HOLD_MAX_MS}. The page answers all along, where drawing at once froze it.
+ */
+export function createHold(): (frame: HeldFrame) => boolean {
+  let current: string | null = null;
+  let since = 0;
+  let settled = 0;
+  let stage: "loading" | "compiling" | "open" = "open";
+  return ({ gl, look, loading, now, draw }) => {
+    if (look !== current) {
+      current = look;
+      since = now;
+      settled = 0;
+      stage = "loading";
+    }
+    if (stage === "open") return false;
+    if (now - since >= HOLD_MAX_MS) {
+      stage = "open";
+      return false;
+    }
+    if (stage === "loading") {
+      settled = loading ? 0 : settled + 1;
+      if (settled < SETTLED_FRAMES) return true;
+      compileDraws(gl, draw);
+      stage = "compiling";
+      return true;
+    }
+    if (!programsReady(gl)) return true;
+    stage = "open";
+    return false;
+  };
+}
