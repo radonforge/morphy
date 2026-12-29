@@ -40,6 +40,7 @@ import {
   type WeaponId,
   type Winner,
 } from "@morphy/shared";
+import { useProgress } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Vector3, type WebGLRenderer } from "three";
@@ -127,6 +128,7 @@ import {
   wonRound,
 } from "./roundStory";
 import { CAUGHT_CAM_MS, DEFAULT_PITCH, type KillCamPlayback, Scene } from "./Scene";
+import { createHold } from "./shaderWarmup";
 import { falloff, type ListenerPose, type ListenerRef, stereoPan } from "./spatialAudio";
 import { themeLook } from "./themes";
 import type {
@@ -478,26 +480,35 @@ function PerfProbe({
  * keeps every `useFrame` running, so interpolation, audio and the input pipeline
  * carry on unchanged underneath. It also caps drawing at {@link MAX_RENDER_FPS},
  * keeping the phase of the cap so a 144 Hz display lands near 60 rather than 48.
+ * And it holds each new `look`, the map as it loads and then by day or by night,
+ * until that look's models and shaders are in, behind the blindout too.
  */
 function RenderGate({
+  look,
   skip,
   post,
   antialias,
 }: {
+  look: string;
   skip: boolean;
   post: PostSettings | null;
   antialias: boolean;
 }) {
   const lastRender = useRef(Number.NEGATIVE_INFINITY);
   const composer = usePostFx(post, antialias);
+  const [holds] = useState(createHold);
   useGuardedFrame(({ gl, scene, camera, clock }) => {
-    if (skip) return;
+    const draw = () => {
+      if (composer) composer.render();
+      else gl.render(scene, camera);
+    };
+    const loading = useProgress.getState().active;
+    if (holds({ gl, look, loading, now: performance.now(), draw }) || skip) return;
     const now = clock.elapsedTime;
     const since = now - lastRender.current;
     if (since < RENDER_INTERVAL_S - RENDER_INTERVAL_SLACK_S) return;
     lastRender.current = Number.isFinite(since) ? now - (since % RENDER_INTERVAL_S) : now;
-    if (composer) composer.render();
-    else gl.render(scene, camera);
+    draw();
   }, RENDER_GATE_PRIORITY);
   return null;
 }
@@ -1577,7 +1588,12 @@ export function Game({ connection, onBackToParty, onLeaveMatch, onRestartView }:
           night={night}
           turnMode={turnMode}
         />
-        <RenderGate skip={blinded} post={post} antialias={tierSettings.antialias} />
+        <RenderGate
+          look={`${map.id}:${night ? "night" : "day"}`}
+          skip={blinded}
+          post={post}
+          antialias={tierSettings.antialias}
+        />
         <ListenerProbe playersRef={playersRef} localId={sessionId} listenerRef={listenerRef} />
         <PropFootsteps playersRef={playersRef} localId={sessionId} listenerRef={listenerRef} />
         {showMinimap && (

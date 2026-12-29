@@ -1,5 +1,5 @@
 import { type AvatarId, MAP_CATALOG, type MapId } from "@morphy/shared";
-import { Billboard, Html, Sky, Stars, Text, useAnimations } from "@react-three/drei";
+import { Html, Sky, Stars, useAnimations } from "@react-three/drei";
 import { Canvas, createPortal, useFrame, useThree } from "@react-three/fiber";
 import {
   lazy,
@@ -16,6 +16,7 @@ import { playUiHover } from "../game/audio";
 import { CeilingView } from "../game/CeilingView";
 import type { PostLook } from "../game/graphicsTier";
 import { enableShadows } from "../game/modelShading";
+import { Nameplate } from "../game/Nameplate";
 import type { PostComposer } from "../game/postFx";
 import {
   SkyGlow,
@@ -23,7 +24,7 @@ import {
   type StreetLampPreset,
   StreetLamps,
 } from "../game/StreetLamps";
-import { compileDraws, programsReady } from "../game/shaderWarmup";
+import { compileDraws } from "../game/shaderWarmup";
 import { preloadModel, useSharedGLTF } from "../game/sharedTextures";
 import { type ThemePreset, themeFor } from "../game/themes";
 import { MAP_THEME_BASE, MORPH_COLOR } from "../theme";
@@ -78,9 +79,6 @@ const STAGE_YAW = -0.15;
 
 const NAMEPLATE_Y = AVATAR_HEIGHT + 0.42;
 const NAMEPLATE_FONT_SIZE = 0.14;
-const NAMEPLATE_COLOR = "#eef4ff";
-const NAMEPLATE_OUTLINE_COLOR = "#11161f";
-const NAMEPLATE_OUTLINE_WIDTH = 0.015;
 
 const CHIP_Y = AVATAR_HEIGHT + 0.12;
 const CHIP_Z_INDEX = 2;
@@ -655,23 +653,6 @@ function MorphBurst({
   );
 }
 
-function ActorNameplate({ label, slot }: { label: string; slot: StageSlot }) {
-  return (
-    <Billboard position={[slot.x, NAMEPLATE_Y, slot.z]}>
-      <Text
-        fontSize={NAMEPLATE_FONT_SIZE}
-        color={NAMEPLATE_COLOR}
-        outlineWidth={NAMEPLATE_OUTLINE_WIDTH}
-        outlineColor={NAMEPLATE_OUTLINE_COLOR}
-        anchorX="center"
-        anchorY="middle"
-      >
-        {label}
-      </Text>
-    </Billboard>
-  );
-}
-
 /**
  * One diorama set piece, scaled by how far its world has formed.
  *
@@ -780,19 +761,18 @@ function WorldGate({
   onReady: () => void;
 }) {
   const gl = useThree((state) => state.gl);
-  const compiling = useRef(false);
+  const compiled = useRef<(() => boolean) | null>(null);
   useFrame(() => {
-    if (compiling.current) {
-      if (programsReady(gl)) onReady();
+    if (compiled.current) {
+      if (compiled.current()) onReady();
       return;
     }
     const composer = open ? post.current : null;
     if (composer === undefined) return;
-    compileDraws(gl, () => {
+    compiled.current = compileDraws(gl, () => {
       if (composer) composer.render();
       else gl.render(view.scene, view.camera);
     });
-    compiling.current = true;
   });
   return null;
 }
@@ -1110,10 +1090,11 @@ function Cast({
       )}
       {actors.map((actor, index) =>
         index > 0 ? (
-          <ActorNameplate
+          <Nameplate
             key={actor.id}
-            label={`${actor.isHost ? "★ " : ""}${actor.name}`}
-            slot={slots[index] ?? SOLO_SLOT}
+            text={`${actor.isHost ? "★ " : ""}${actor.name}`}
+            size={NAMEPLATE_FONT_SIZE}
+            position={[(slots[index] ?? SOLO_SLOT).x, NAMEPLATE_Y, (slots[index] ?? SOLO_SLOT).z]}
           />
         ) : null,
       )}
