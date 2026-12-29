@@ -315,7 +315,11 @@ means switching `FittedModel` to `SkeletonUtils.clone()` first.
 Only the GLBs on the allow-list in `packages/client/runtimeAssets.ts` reach `dist`: at build start
 `runtimeAssetsPlugin` resolves each allow-listed model plus the external buffer/image URIs declared
 inside it and **throws if one is missing**, then prunes every other GLB from the output. A broken
-model reference fails the build instead of 404-ing in a match.
+model reference fails the build instead of 404-ing in a match. It then moves what is left to
+`dist/assets/<digest>/models`, named after its content, so nginx serves it as immutable and a
+returning player downloads no model twice. Code keeps naming models by their `/models/...` path, which
+is also what the server sends; only `modelUrl` (`game/modelUrl.ts`) knows where a build serves
+them, so load a model through `useSharedGLTF` or `preloadModel`, never `useGLTF` directly.
 
 Audio samples in active use ship from `packages/client/public/sounds/` (`sci-fi/` combat, `ui/` menu cues, `music/` lobby theme; see `music/CREDITS.txt` for the alkakrab license). Unwired candidates are staged in `assets/audio/` (per-directory READMEs and licenses). Copy into `public/sounds/` only when a sound is actually used, so the client bundle stays lean.
 

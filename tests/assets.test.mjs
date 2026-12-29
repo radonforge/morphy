@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { RUNTIME_MODEL_PATHS } from "../packages/client/runtimeAssets.ts";
-import { runtimePublicAssetPaths } from "../packages/client/viteRuntimeAssets.ts";
+import { assetsDigest, runtimePublicAssetPaths } from "../packages/client/viteRuntimeAssets.ts";
 import { buildMap } from "../packages/server/src/maps/index.ts";
 
 const GLB_MAGIC = 0x46546c67;
@@ -61,4 +63,19 @@ test("no allow-listed runtime model is skinned", async () => {
       `${model}: skinned GLB. FittedModel clones with scene.clone(true), and SkinnedMesh.copy shares the source skeleton by reference, so the clone renders nowhere. Switch FittedModel to SkeletonUtils.clone() before shipping a skinned kit.`,
     );
   }
+});
+
+test("the models' served name follows their content and paths, not their order", async (t) => {
+  const publicDir = await mkdtemp(join(tmpdir(), "morphy-assets-"));
+  t.after(() => rm(publicDir, { recursive: true, force: true }));
+  await mkdir(join(publicDir, "models"));
+  await writeFile(join(publicDir, "models/a.glb"), "crate");
+  await writeFile(join(publicDir, "models/b.glb"), "barrel");
+  const assets = ["/models/a.glb", "/models/b.glb"];
+  const digest = await assetsDigest(publicDir, assets);
+  assert.match(digest, /^[0-9a-f]{10}$/);
+  assert.equal(await assetsDigest(publicDir, assets.toReversed()), digest);
+  assert.notEqual(await assetsDigest(publicDir, ["/models/a.glb"]), digest);
+  await writeFile(join(publicDir, "models/b.glb"), "bucket");
+  assert.notEqual(await assetsDigest(publicDir, assets), digest);
 });

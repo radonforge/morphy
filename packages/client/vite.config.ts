@@ -40,6 +40,7 @@ export default defineConfig({
   define: {
     __MORPHY_VERSION__: JSON.stringify(buildInfo.version),
     __MORPHY_BUILD__: JSON.stringify(buildInfo.build),
+    __MORPHY_MODELS_ROOT__: JSON.stringify(""),
   },
   server: {
     host: true,
